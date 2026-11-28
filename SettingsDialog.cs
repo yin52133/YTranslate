@@ -17,6 +17,7 @@ namespace YTranslate
         private readonly TextBox shortcut = new TextBox { AccessibleName = "截图快捷键", ReadOnly = true, BackColor = Color.White, ShortcutsEnabled = false };
         private readonly ComboBox thinking;
         private readonly ComboBox polish;
+        private readonly ComboBox closeAction;
         private readonly CheckBox startup = new CheckBox { Text = "登录 Windows 时启动（最小化）", AutoSize = true, ForeColor = Theme.Ink };
         private readonly Label status = Theme.Label("", Theme.Muted);
         private readonly Button save = Theme.Button("保存", true);
@@ -31,7 +32,7 @@ namespace YTranslate
             BackColor = Color.White;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(590, 452);
+            ClientSize = new Size(590, 491);
             MaximizeBox = MinimizeBox = false;
             ShowInTaskbar = false;
             var heading = Theme.Label("设置", Theme.Ink);
@@ -45,6 +46,7 @@ namespace YTranslate
             startup.Checked = launches;
             thinking = Theme.Picker("思考级别", new[] { "关闭（更快）", "低", "高", "最高" }, Math.Max(0, Array.IndexOf(Efforts, current.Thinking)));
             polish = Theme.Picker("润色程度", new[] { "忠实直译", "自然（默认）", "深度润色" }, Math.Max(0, Math.Min(2, current.Polish)));
+            closeAction = Theme.Picker("点 × 时", new[] { "最小化到任务栏", "退出程序" }, current.MinimizeOnClose ? 0 : 1);
 
             var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3,
                 Padding = new Padding(22, 16, 22, 14) };
@@ -65,16 +67,17 @@ namespace YTranslate
             Field(grid, 5, "思考级别", thinking, null);
             Field(grid, 6, "润色程度", polish, null);
             Field(grid, 7, "开机启动", startup, null);
+            Field(grid, 8, "点 × 时", closeAction, null);
 
             var hint = Theme.Label("快捷键：点击输入框后按 Ctrl / Alt / Shift + 另一键。\r\n截图只发送识别出的文字；Key 由 Windows 加密保存。", Theme.Muted);
             hint.Margin = new Padding(0, 3, 0, 0);
-            grid.Controls.Add(hint, 0, 8);
+            grid.Controls.Add(hint, 0, 9);
             grid.SetColumnSpan(hint, 3);
             grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
             status.AutoEllipsis = true;
             status.AutoSize = false;
             status.Dock = DockStyle.Fill;
-            grid.Controls.Add(status, 0, 9);
+            grid.Controls.Add(status, 0, 10);
             grid.SetColumnSpan(status, 3);
             grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -85,7 +88,7 @@ namespace YTranslate
             cancel.DialogResult = DialogResult.Cancel;
             actions.Controls.Add(save);
             actions.Controls.Add(cancel);
-            grid.Controls.Add(actions, 0, 10);
+            grid.Controls.Add(actions, 0, 11);
             grid.SetColumnSpan(actions, 3);
             grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             CancelButton = cancel;
@@ -111,7 +114,8 @@ namespace YTranslate
         private Settings Current()
         {
             return new Settings { BaseUrl = url.Text.Trim(), ApiKey = apiKey.Text.Trim(), Model = model.Text.Trim(),
-                Thinking = Efforts[thinking.SelectedIndex], Polish = polish.SelectedIndex, Hotkey = (int)shortcutKeys };
+                Thinking = Efforts[thinking.SelectedIndex], Polish = polish.SelectedIndex, Hotkey = (int)shortcutKeys,
+                MinimizeOnClose = closeAction.SelectedIndex == 0 };
         }
 
         private async System.Threading.Tasks.Task FetchModels()

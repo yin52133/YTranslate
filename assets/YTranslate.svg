@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <title>YTranslate</title>
+  <rect x="1" y="1" width="46" height="46" rx="10" fill="#234B40"/>
+  <path d="M8 29 L16 11 L24 29 M11 23 H21" fill="none" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M31 17 L33 21 M25 23 H41 M36 23 Q33 32 25 37 M29 26 Q33 33 41 37" fill="none" stroke="#CCE3D8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

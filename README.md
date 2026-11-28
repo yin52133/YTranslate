@@ -8,6 +8,7 @@
 2. 点击「获取模型」，选择模型后保存；也可手动输入模型 ID。设置里可更改截图快捷键、思考级别、润色程度，并可选择在登录 Windows 时最小化启动。
 3. 左侧输入，右侧读译文；左下角按钮用于翻译和复制。两侧语言默认自动：主要为中文的原文翻成英文，其他原文翻成简体中文。
 4. 点击「截图翻译」或按全局截图快捷键（默认 `Ctrl+Alt+T`），拖动框选。译文卡片可一键复制，点 × 或按 Esc 关闭。「设置」和 Git 图标无全局快捷键。未填写 Key 时，截图快捷键不会打开设置。
+5. 主窗口右上角 × 默认最小化到任务栏，截图快捷键仍然可用。在「设置 → 点 × 时」可改成「退出程序」。
 
 截图 OCR 使用已安装的 Windows 语言包。若识字失败，尝试在主窗口明确选择原文语言，并在 Windows 设置中安装相应语言的 OCR 功能。
 
@@ -19,7 +20,7 @@ Windows 10/11 x64，使用 Windows 自带的 .NET Framework 4.8、PowerShell 和
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1
 ```
 
-生成 `YTranslate.exe`；加 `-Run` 可直接启动。模型请求内核不引用 Windows 桌面 API，但目前只有 Windows 应用可构建。
+生成 `YTranslate.exe`；加 `-Run` 可直接启动。旧程序正在运行时，可以用 `-OutputPath build/YTranslate.exe` 另存新版本。模型请求内核不引用 Windows 桌面 API，但目前只有 Windows 应用可构建。
 
 ## 隐私
 

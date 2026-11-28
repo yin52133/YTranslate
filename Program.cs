@@ -48,6 +48,8 @@ namespace YTranslate
         {
             SuspendLayout();
             Text = "YTranslate";
+            var appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            Icon = appIcon;
             Font = Theme.Body;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(860, 510);
@@ -57,25 +59,30 @@ namespace YTranslate
             try { settings = Settings.Load(); }
             catch (Exception) { settings = new Settings(); status.Text = "设置无法读取，请重新填写。"; }
 
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3,
-                Padding = new Padding(26, 14, 26, 20), Margin = Padding.Empty };
+            const int inset = 26;
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
+                Padding = new Padding(0, 0, 0, 20), Margin = Padding.Empty };
             root.SuspendLayout();
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 55));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             Controls.Add(root);
 
             var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
-                Margin = new Padding(0, 0, 0, 6) };
+                Margin = Padding.Empty, Padding = new Padding(inset, 0, inset, 0), BackColor = Theme.Green };
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var name = Theme.Label("YTranslate", Theme.Ink);
+            var name = Theme.Label("YTranslate", Color.White);
             name.Font = Theme.Title;
             name.Anchor = AnchorStyles.Left;
             name.Margin = Padding.Empty;
             var git = new IconButton("Git 仓库", IconKind.Git);
             var gear = new IconButton("设置", IconKind.Settings);
+            gear.ForeColor = git.ForeColor = Color.White;
+            gear.BackColor = git.BackColor = Theme.Green;
+            gear.FlatAppearance.MouseOverBackColor = git.FlatAppearance.MouseOverBackColor = Theme.GreenHover;
             gear.Anchor = git.Anchor = AnchorStyles.Right;
             gear.Margin = new Padding(0, 0, 7, 0);
             git.Margin = Padding.Empty;
@@ -84,33 +91,35 @@ namespace YTranslate
             header.Controls.Add(git, 2, 0);
             root.Controls.Add(header, 0, 0);
 
-            var editors = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            var editors = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+                Margin = new Padding(inset, 8, inset, 0) };
             editors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             editors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            output.BackColor = Theme.Pale;
             editors.Controls.Add(EditorPanel("原文", input, source, new Padding(0, 0, 9, 0)), 0, 0);
             editors.Controls.Add(EditorPanel("译文", output, target, new Padding(9, 0, 0, 0)), 1, 0);
             root.Controls.Add(editors, 0, 1);
 
+            status.Dock = DockStyle.Fill;
+            status.AutoSize = false;
+            status.TextAlign = ContentAlignment.MiddleLeft;
+            status.Margin = new Padding(inset, 2, inset, 0);
+            root.Controls.Add(status, 0, 2);
+
             var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
-                Padding = new Padding(0, 14, 0, 0), Margin = Padding.Empty };
+                Margin = new Padding(inset, 0, inset, 0) };
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             var buttons = Theme.Actions();
             buttons.Controls.Add(run);
             buttons.Controls.Add(copy);
-            status.Dock = DockStyle.Fill;
-            status.AutoSize = false;
-            status.AutoEllipsis = true;
-            status.TextAlign = ContentAlignment.MiddleLeft;
-            status.Margin = new Padding(12, 0, 8, 0);
             copy.Enabled = false;
             capture.Width = 112;
             capture.Margin = Padding.Empty;
             footer.Controls.Add(buttons, 0, 0);
-            footer.Controls.Add(status, 1, 0);
             footer.Controls.Add(capture, 2, 0);
-            root.Controls.Add(footer, 0, 2);
+            root.Controls.Add(footer, 0, 3);
 
             gear.Click += delegate { OpenSettings(); };
             git.Click += delegate { OpenRepository(); };
@@ -122,7 +131,7 @@ namespace YTranslate
             tips.SetToolTip(git, "打开 Git 仓库");
             tips.SetToolTip(copy, "复制译文");
             tips.SetToolTip(capture, "拖动框选；截图在本机识字，仅将选区文字发送给模型");
-            Disposed += delegate { tips.Dispose(); lifetime.Dispose(); };
+            Disposed += delegate { tips.Dispose(); if (appIcon != null) appIcon.Dispose(); lifetime.Dispose(); };
             ActiveControl = input;
             root.ResumeLayout(false);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -259,6 +268,16 @@ namespace YTranslate
             base.WndProc(ref message);
         }
 
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            if (!e.Cancel && e.CloseReason == CloseReason.UserClosing && settings.MinimizeOnClose)
+            {
+                e.Cancel = true;
+                WindowState = FormWindowState.Minimized;
+            }
+        }
+
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             lifetime.Cancel();
@@ -327,8 +346,10 @@ namespace YTranslate
     internal static class Theme
     {
         public static readonly Color Green = Color.FromArgb(35, 75, 64);
+        public static readonly Color GreenHover = Color.FromArgb(46, 92, 78);
         public static readonly Color Pale = Color.FromArgb(239, 244, 241);
         public static readonly Color Line = Color.FromArgb(213, 223, 218);
+        public static readonly Color EditorLine = Color.FromArgb(120, 142, 130);
         public static readonly Color Ink = Color.FromArgb(26, 36, 32);
         public static readonly Color Muted = Color.FromArgb(90, 105, 99);
         public static readonly Font Body = new Font("Microsoft YaHei UI", 9);
@@ -341,7 +362,7 @@ namespace YTranslate
                 BackColor = primary ? Green : Color.White, ForeColor = primary ? Color.White : Ink,
                 UseVisualStyleBackColor = false, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
             button.FlatAppearance.BorderColor = primary ? Green : Line;
-            button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(46, 92, 78) : Pale;
+            button.FlatAppearance.MouseOverBackColor = primary ? GreenHover : Pale;
             return button;
         }
 
@@ -387,13 +408,13 @@ namespace YTranslate
             Margin = Padding.Empty;
             Padding = new Padding(12);
             SetStyle(ControlStyles.ResizeRedraw, true);
-            BackColor = Color.White;
+            BackColor = editor.BackColor;
             Controls.Add(editor);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            ControlPaint.DrawBorder(e.Graphics, ClientRectangle, Theme.Line, ButtonBorderStyle.Solid);
+            ControlPaint.DrawBorder(e.Graphics, ClientRectangle, Theme.EditorLine, ButtonBorderStyle.Solid);
         }
     }
 
@@ -426,6 +447,8 @@ namespace YTranslate
             Margin = new Padding(0, 0, 5, 0);
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
+            FlatAppearance.MouseOverBackColor = Theme.Pale;
+            ForeColor = Theme.Green;
             BackColor = Color.White;
             Cursor = Cursors.Hand;
         }
@@ -435,13 +458,13 @@ namespace YTranslate
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(hovered ? Theme.Pale : BackColor);
+            e.Graphics.Clear(hovered ? FlatAppearance.MouseOverBackColor : BackColor);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            if (Focused) ControlPaint.DrawFocusRectangle(e.Graphics, ClientRectangle);
+            if (Focused) ControlPaint.DrawFocusRectangle(e.Graphics, ClientRectangle, ForeColor, BackColor);
             var scale = Math.Min(Width, Height) / 36f;
             e.Graphics.TranslateTransform(Width / 2f, Height / 2f);
             e.Graphics.ScaleTransform(scale, scale);
-            using (var pen = new Pen(Enabled ? Theme.Green : SystemColors.GrayText, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            using (var pen = new Pen(Enabled ? ForeColor : SystemColors.GrayText, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             {
                 switch (kind)
                 {

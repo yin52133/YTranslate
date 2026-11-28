@@ -9,6 +9,7 @@ namespace YTranslate
     internal sealed class Settings : TranslationOptions
     {
         public int Hotkey = 0x60054; // Ctrl+Alt+T
+        public bool MinimizeOnClose = true;
 
         private static string FilePath
         {
@@ -37,6 +38,7 @@ namespace YTranslate
             if (string.IsNullOrWhiteSpace(Model)) throw new ArgumentException("请填写模型名称。");
             var stored = new Settings {
                 BaseUrl = BaseUrl, Model = Model, Hotkey = Hotkey, Thinking = Thinking, Polish = Polish,
+                MinimizeOnClose = MinimizeOnClose,
                 ApiKey = ApiKey.Length == 0 ? "" : Convert.ToBase64String(ProtectedData.Protect(
                     Encoding.UTF8.GetBytes(ApiKey), null, DataProtectionScope.CurrentUser))
             };
