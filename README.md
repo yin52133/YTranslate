@@ -2,6 +2,17 @@
 
 轻量 Windows 桌面翻译器。支持 DeepSeek 和兼容 OpenAI Chat Completions 的服务；可翻译输入文本或屏幕选区。
 
+## 下载
+
+不想编译：到 [Releases](https://github.com/yin52133/YTranslate/releases) 下载 `YTranslate.exe`,Windows 10/11 x64 免安装,双击即用。
+
+## 环境
+
+这不是 Python 项目,**没有 uv / requirements.txt**。它是 C# WinForms 单文件程序,编译和运行只用 Windows 自带组件,无任何第三方依赖：
+
+- 运行:Windows 10/11 x64(自带 .NET Framework 4.8 和 OCR 引擎)
+- 编译:同上的系统 + Windows 自带 PowerShell 5.1
+
 ## 使用
 
 1. 双击 `YTranslate.exe`。打开右上角齿轮，填写 API Key；默认地址是 `https://api.deepseek.com`。
@@ -15,7 +26,8 @@
 
 ## 构建
 
-Windows 10/11 x64，使用 Windows 自带的 .NET Framework 4.8、PowerShell 和 OCR，无第三方运行依赖。在项目目录执行：
+在项目目录执行(一条命令,csc 来自系统 .NET Framework):
+
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1
