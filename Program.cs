@@ -41,9 +41,19 @@ namespace YTranslate
         private readonly Button run = Theme.Button("翻译", true);
         private readonly Button copy = Theme.Button("复制", false);
         private readonly Button capture = Theme.Button("截图翻译", false);
-        private readonly Button file = Theme.Button("文档翻译", false);
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private readonly NotifyIcon tray;
+        private readonly RichTextBox docInput = Theme.Editor("文档原文", true);
+        private readonly RichTextBox docOutput = Theme.Editor("文档译文", true);
+        private readonly Button docOpen = Theme.Button("选择文档", false);
+        private readonly Button docRun = Theme.Button("翻译文档", true);
+        private readonly Button docSave = Theme.Button("保存译文", false);
+        private readonly Label docLabel = Theme.Label("", Theme.Muted);
+        private BrowserTab textTab, docTab;
+        private TableLayoutPanel textPage, docPage;
+        private DocumentFile document;
+        private string[] documentTranslation;
+        private string documentPath = "";
         private Settings settings;
         private int hotkeyId = 1;
         private bool selecting;
@@ -69,9 +79,9 @@ namespace YTranslate
                 Margin = Padding.Empty };
             root.SuspendLayout();
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 59));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             Controls.Add(root);
 
             var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
@@ -96,6 +106,26 @@ namespace YTranslate
             header.Controls.Add(git, 2, 0);
             root.Controls.Add(header, 0, 0);
 
+            var tabStrip = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty,
+                Padding = new Padding(inset, 0, 0, 0), WrapContents = false, BackColor = Theme.Green };
+            textTab = new BrowserTab("文本翻译", true);
+            docTab = new BrowserTab("文档翻译", false);
+            textTab.Click += delegate { SwitchTab(true); };
+            docTab.Click += delegate { SwitchTab(false); };
+            tabStrip.Controls.Add(textTab);
+            tabStrip.Controls.Add(docTab);
+            root.Controls.Add(tabStrip, 0, 1);
+
+            textPage = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
+            textPage.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            textPage.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+            docPage = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty, Visible = false };
+            docPage.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+            docPage.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.Controls.Add(textPage, 0, 2);
+            root.Controls.Add(docPage, 0, 2);
+
+
             swap.Anchor = AnchorStyles.None;
             swap.Size = new Size(30, 30);
             swap.FlatAppearance.BorderColor = Theme.Line;
@@ -110,7 +140,7 @@ namespace YTranslate
             };
 
             var editors = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
-                Margin = new Padding(inset, 16, inset, 0) };
+                Margin = new Padding(inset, 12, inset, 0) };
             editors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             editors.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
             editors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
@@ -119,13 +149,54 @@ namespace YTranslate
             editors.Controls.Add(EditorPanel("译文", output, target, outputHint, new Padding(0, 0, 0, 0)), 2, 0);
             editors.Controls.Add(swap, 1, 0);
 
-            root.Controls.Add(editors, 0, 1);
+            textPage.Controls.Add(editors, 0, 0);
+
+            var docToolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
+                Margin = new Padding(inset, 10, inset, 0), BackColor = Theme.Canvas };
+            docToolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            docToolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            docToolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            var docButtons = Theme.Actions();
+            docOpen.Width = docRun.Width = docSave.Width = 96;
+            docRun.Enabled = docSave.Enabled = false;
+            docButtons.Controls.Add(docOpen);
+            docButtons.Controls.Add(docRun);
+            docButtons.Controls.Add(docSave);
+            docLabel.AutoSize = false;
+            docLabel.Dock = DockStyle.Fill;
+            docLabel.TextAlign = ContentAlignment.MiddleLeft;
+            docLabel.Margin = new Padding(4, 0, 0, 0);
+            docLabel.Text = "拖入或选择 txt / docx / pdf 文档";
+            docToolbar.Controls.Add(docButtons, 0, 0);
+            docToolbar.Controls.Add(docLabel, 1, 0);
+            docPage.Controls.Add(docToolbar, 0, 0);
+
+            var docEditors = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+                Margin = new Padding(inset, 12, inset, 0) };
+            docEditors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            docEditors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            docInput.BackColor = Color.White;
+            docOutput.BackColor = Theme.Result;
+            docEditors.Controls.Add(EditorPanel("原文预览", docInput, null, null, new Padding(0, 0, 9, 0)), 0, 0);
+            docEditors.Controls.Add(EditorPanel("译文预览", docOutput, null, null, new Padding(9, 0, 0, 0)), 1, 0);
+            docPage.Controls.Add(docEditors, 0, 1);
+            docPage.AllowDrop = true;
+            docPage.DragEnter += delegate(object sender, DragEventArgs e)
+            {
+                if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy;
+            };
+            docPage.DragDrop += async delegate(object sender, DragEventArgs e)
+            {
+                var dropped = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (dropped != null && dropped.Length != 0) await LoadDocument(dropped[0]);
+            };
+
 
             status.Dock = DockStyle.Fill;
             status.AutoSize = false;
             status.TextAlign = ContentAlignment.MiddleLeft;
-            status.Margin = new Padding(inset, 2, inset, 0);
-            root.Controls.Add(status, 0, 2);
+            status.Margin = new Padding(inset, 0, inset, 0);
+            root.Controls.Add(status, 0, 3);
 
             var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
                 Margin = Padding.Empty, Padding = new Padding(inset, 8, inset, 0), BackColor = Theme.Canvas };
@@ -135,21 +206,23 @@ namespace YTranslate
             var buttons = Theme.Actions();
             buttons.Controls.Add(run);
             buttons.Controls.Add(copy);
-            buttons.Controls.Add(file);
 
             copy.Enabled = false;
             capture.Width = 112;
             capture.Margin = Padding.Empty;
+
             footer.Controls.Add(buttons, 0, 0);
             footer.Controls.Add(capture, 2, 0);
-            root.Controls.Add(footer, 0, 3);
+            textPage.Controls.Add(footer, 0, 1);
 
             gear.Click += delegate { OpenSettings(); };
             git.Click += delegate { OpenRepository(); };
             run.Click += async delegate { await Translate(); };
             copy.Click += delegate { var copied = Theme.Copy(output.Text); SetStatus(copied ? "已复制译文" : "剪贴板暂不可用", copied ? StatusTone.Success : StatusTone.Error); };
             capture.Click += async delegate { await Screenshot(); };
-            file.Click += async delegate { await TranslateFile(); };
+            docOpen.Click += async delegate { await PickDocument(); };
+            docRun.Click += async delegate { await TranslateDocument(); };
+            docSave.Click += delegate { SaveDocument(); };
             input.TextChanged += delegate { UpdateHints(); };
             input.GotFocus += delegate { UpdateHints(); };
             input.LostFocus += delegate { UpdateHints(); };
@@ -160,7 +233,6 @@ namespace YTranslate
             tips.SetToolTip(copy, "复制译文");
             tips.SetToolTip(run, "翻译输入内容 (Ctrl+Enter)");
             tips.SetToolTip(swap, "交换输入和输出语言");
-            tips.SetToolTip(file, "翻译 txt / docx / pdf 文档并保存为文本");
 
             inputHint.Font = outputHint.Font = Theme.EditorText;
             inputHint.Cursor = outputHint.Cursor = Cursors.IBeam;
@@ -211,11 +283,14 @@ namespace YTranslate
             label.Font = Theme.Heading;
             label.Anchor = AnchorStyles.Left;
             label.Margin = Padding.Empty;
-            language.Anchor = AnchorStyles.Right;
-            language.Margin = Padding.Empty;
-            language.Width = 124;
             header.Controls.Add(label, 0, 0);
-            header.Controls.Add(language, 1, 0);
+            if (language != null)
+            {
+                language.Anchor = AnchorStyles.Right;
+                language.Margin = Padding.Empty;
+                language.Width = 124;
+                header.Controls.Add(language, 1, 0);
+            }
             panel.Controls.Add(header, 0, 0);
             panel.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Theme.Line, Margin = Padding.Empty }, 0, 1);
             var writingArea = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(14, 12, 14, 12),
@@ -259,11 +334,200 @@ namespace YTranslate
         {
             if (keys == (Keys.Control | Keys.Enter))
             {
-                BeginInvoke((Action)(async () => await Translate()));
+                BeginInvoke((Action)(async () => { if (docPage.Visible) await TranslateDocument(); else await Translate(); }));
+                return true;
+            }
+            if (keys == (Keys.Control | Keys.Tab))
+            {
+                SwitchTab(!textPage.Visible);
                 return true;
             }
             return base.ProcessCmdKey(ref message, keys);
         }
+
+        private void SwitchTab(bool text)
+        {
+            textPage.Visible = text;
+            docPage.Visible = !text;
+            textTab.Active = text;
+            docTab.Active = !text;
+            if (text) input.Focus(); else docOpen.Focus();
+        }
+
+        private async Task PickDocument()
+        {
+            using (var picker = new OpenFileDialog
+            {
+                Title = "选择要翻译的文档",
+                Filter = "可翻译文档 (*.txt;*.docx;*.pdf)|*.txt;*.docx;*.pdf|所有文件 (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false
+            })
+            {
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                await LoadDocument(picker.FileName);
+            }
+        }
+
+        private async Task LoadDocument(string path)
+        {
+            docOpen.Enabled = docRun.Enabled = docSave.Enabled = false;
+            docInput.Clear();
+            docOutput.Clear();
+            document = null;
+            documentTranslation = null;
+            documentPath = path;
+            docLabel.Text = Path.GetFileName(path);
+            SetStatus("正在读取文档…");
+            try
+            {
+                var opened = await Documents.Open(path, Locales[source.SelectedIndex]).ConfigureAwait(true);
+                if (IsDisposed) return;
+                document = opened;
+                docInput.Text = opened.Preview;
+                SetStatus("文档已载入 " + Path.GetFileName(path) + "，共 " + opened.Characters.ToString("N0") +
+                    " 字，点击「翻译文档」开始。", StatusTone.Success);
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed) SetStatus(Translation.ErrorMessage(error), StatusTone.Error);
+            }
+            finally
+            {
+                if (!IsDisposed) { docOpen.Enabled = true; docRun.Enabled = document != null; }
+            }
+        }
+
+        private async Task TranslateDocument()
+        {
+            if (!docOpen.Enabled) return;
+            if (document == null) { SetStatus("请先选择文档。"); return; }
+            if (!HasKey()) return;
+            var groups = GroupUnits(document.Units, 1200);
+            var confirm = MessageBox.Show(this,
+                "文档《" + Path.GetFileName(documentPath) + "》共 " + document.Characters.ToString("N0") +
+                " 字，将分 " + groups.Length + " 组调用模型 API 翻译" +
+                (document.Format == "docx" ? "，译文写回 docx 并保留原格式" :
+                 document.Format == "pdf" ? "，输出为 docx 文档（保留段落，不含原排版）" : "，保存为 txt") +
+                "。继续吗？", "YTranslate · 文档翻译", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+            if (confirm != DialogResult.OK) { SetStatus("已取消文档翻译。"); return; }
+
+            docOpen.Enabled = docRun.Enabled = docSave.Enabled = false;
+            docOutput.Clear();
+            var translation = new string[document.Units.Length];
+            var failed = 0;
+            var sourceName = Languages[source.SelectedIndex];
+            var targetName = Languages[target.SelectedIndex];
+            try
+            {
+                var done = 0;
+                var total = groups.Length;
+                using (var slots = new SemaphoreSlim(3))
+                {
+                    var jobs = groups.Select(async group =>
+                    {
+                        await slots.WaitAsync(lifetime.Token).ConfigureAwait(false);
+                        try
+                        {
+                            var joined = string.Join("\n", group.Select(index => document.Units[index]));
+                            string[] parts = null;
+                            var misaligned = false;
+                            try
+                            {
+                                var result = await Translation.Run(settings, joined, sourceName, targetName, lifetime.Token).ConfigureAwait(false);
+                                parts = result.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
+                                if (parts.Length != group.Count) misaligned = true;
+                            }
+                            catch (Exception) { if (!lifetime.IsCancellationRequested) misaligned = true; else throw; }
+                            if (misaligned && group.Count > 1)
+                            {
+                                // Group lines came back misaligned; retry each unit on its own.
+                                parts = new string[group.Count];
+                                for (var i = 0; i < group.Count; i++)
+                                    parts[i] = await Translation.Run(settings, document.Units[group[i]], sourceName, targetName, lifetime.Token).ConfigureAwait(false);
+                            }
+                            if (parts == null || parts.Length != group.Count) throw new InvalidOperationException("翻译结果与原文行数不一致。");
+                            for (var i = 0; i < group.Count; i++) translation[group[i]] = parts[i];
+                        }
+                        catch (Exception)
+                        {
+                            Interlocked.Add(ref failed, group.Count);
+                        }
+                        finally { slots.Release(); }
+                        var finished = Interlocked.Increment(ref done);
+                        if (!IsDisposed) BeginInvoke((Action)delegate { SetStatus("正在翻译文档 " + finished + "/" + total + "…"); });
+                    });
+                    await Task.WhenAll(jobs).ConfigureAwait(true);
+                }
+                if (IsDisposed) return;
+                documentTranslation = translation;
+                docOutput.Text = string.Join(Environment.NewLine, translation.Select((t, i) => t ?? "〔未翻译〕" + document.Units[i]));
+                if (failed == 0)
+                {
+                    docSave.Enabled = true;
+                    SetStatus("文档翻译完成，点击「保存译文」。", StatusTone.Success);
+                }
+                else
+                {
+                    docSave.Enabled = true;
+                    SetStatus("翻译完成，但有 " + failed + " 个片段失败（保留原文，可重试）。", StatusTone.Error);
+                }
+            }
+            catch (Exception error) { if (!IsDisposed) SetStatus(Translation.ErrorMessage(error), StatusTone.Error); }
+            finally { if (!IsDisposed) docOpen.Enabled = docRun.Enabled = document != null; }
+        }
+
+        private void SaveDocument()
+        {
+            if (document == null || documentTranslation == null) { SetStatus("没有可保存的译文。"); return; }
+            var outputExt = document.Format == "txt" ? ".txt" : ".docx";
+            var filter = document.Format == "txt" ? "文本文件 (*.txt)|*.txt" : "Word 文档 (*.docx)|*.docx";
+            var defaultName = Path.Combine(Path.GetDirectoryName(documentPath) ?? "",
+                Path.GetFileNameWithoutExtension(documentPath) + ".译文" + outputExt);
+            using (var save = new SaveFileDialog
+            {
+                Title = "保存译文",
+                Filter = filter,
+                FileName = defaultName,
+                OverwritePrompt = true
+            })
+            {
+                if (save.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    var merged = documentTranslation.Select((t, i) => t ?? document.Units[i]).ToArray();
+                    File.WriteAllBytes(save.FileName, Documents.Render(document, merged));
+
+                    SetStatus("已保存 " + Path.GetFileName(save.FileName), StatusTone.Success);
+                }
+                catch (Exception error) { SetStatus(Translation.ErrorMessage(error), StatusTone.Error); }
+            }
+        }
+
+        // Greedily packs consecutive units into groups whose joined length stays
+        // within the limit, so one request covers several small paragraphs.
+        private static System.Collections.Generic.List<int>[] GroupUnits(string[] units, int limit)
+        {
+            var groups = new System.Collections.Generic.List<System.Collections.Generic.List<int>>();
+            var current = new System.Collections.Generic.List<int>();
+            var size = 0;
+            for (var i = 0; i < units.Length; i++)
+            {
+                var length = units[i].Length;
+                if (current.Count != 0 && size + length + 1 > limit)
+                {
+                    groups.Add(current);
+                    current = new System.Collections.Generic.List<int>();
+                    size = 0;
+                }
+                current.Add(i);
+                size += length + 1;
+            }
+            if (current.Count != 0) groups.Add(current);
+            return groups.ToArray();
+        }
+
+
 
         private async Task Translate()
         {
@@ -289,99 +553,6 @@ namespace YTranslate
             finally { if (!IsDisposed) { run.Enabled = true; copy.Enabled = output.TextLength != 0; } }
         }
 
-        private async Task TranslateFile()
-        {
-            if (!run.Enabled) return;
-            if (!HasKey()) return;
-            string path;
-            using (var picker = new OpenFileDialog
-            {
-                Title = "选择要翻译的文档",
-                Filter = "可翻译文档 (*.txt;*.docx;*.pdf)|*.txt;*.docx;*.pdf|所有文件 (*.*)|*.*",
-                CheckFileExists = true,
-                Multiselect = false
-            })
-            {
-                if (picker.ShowDialog(this) != DialogResult.OK) return;
-                path = picker.FileName;
-            }
-            run.Enabled = copy.Enabled = file.Enabled = capture.Enabled = false;
-            try
-            {
-                SetStatus("正在读取文档…");
-                var text = await Task.Run(() => Documents.Extract(path, Locales[source.SelectedIndex])).ConfigureAwait(true);
-                if (IsDisposed) return;
-                if (text.Length == 0) { SetStatus("文档中没有可翻译的文字。", StatusTone.Error); return; }
-                if (input.TextLength == 0) input.Text = text.Length <= 30000 ? text : text.Substring(0, 30000);
-                var chunks = Chunk(text, 3500);
-                var confirm = MessageBox.Show(this,
-                    "文档《" + Path.GetFileName(path) + "》共 " + text.Length.ToString("N0") + " 字，将分 " + chunks.Length +
-                    " 段翻译并调用模型 API。继续吗？", "YTranslate · 文档翻译", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
-                if (confirm != DialogResult.OK) { SetStatus("已取消文档翻译。"); return; }
-                output.Clear();
-                var done = 0;
-                var sourceName = Languages[source.SelectedIndex];
-                var targetName = Languages[target.SelectedIndex];
-                var translated = new string[chunks.Length];
-                using (var slots = new SemaphoreSlim(3))
-                {
-                    var jobs = chunks.Select(async (chunk, index) =>
-                    {
-                        await slots.WaitAsync(lifetime.Token).ConfigureAwait(false);
-                        try
-                        {
-                            translated[index] = await Translation.Run(settings, chunk, sourceName, targetName, lifetime.Token).ConfigureAwait(false);
-                        }
-                        finally { slots.Release(); }
-                        var finished = Interlocked.Increment(ref done);
-                        if (!IsDisposed) BeginInvoke((Action)delegate { SetStatus("正在翻译文档 " + finished + "/" + chunks.Length + "…"); });
-                    });
-                    await Task.WhenAll(jobs).ConfigureAwait(true);
-                }
-                if (IsDisposed) return;
-                var resultText = string.Join(Environment.NewLine + Environment.NewLine, translated);
-                output.Text = resultText;
-                var defaultName = Path.Combine(Path.GetDirectoryName(path),
-                    Path.GetFileNameWithoutExtension(path) + ".译文.txt");
-                using (var save = new SaveFileDialog
-                {
-                    Title = "保存译文",
-                    Filter = "文本文件 (*.txt)|*.txt",
-                    FileName = defaultName,
-                    OverwritePrompt = true
-                })
-                {
-                    if (save.ShowDialog(this) == DialogResult.OK)
-                    {
-                        File.WriteAllText(save.FileName, resultText, new System.Text.UTF8Encoding(true));
-                        SetStatus("翻译完成，已保存 " + Path.GetFileName(save.FileName), StatusTone.Success);
-                        return;
-                    }
-                }
-                SetStatus("翻译完成，译文在右侧。", StatusTone.Success);
-            }
-            catch (Exception error) { if (!IsDisposed) SetStatus(Translation.ErrorMessage(error), StatusTone.Error); }
-            finally { if (!IsDisposed) { run.Enabled = capture.Enabled = file.Enabled = true; copy.Enabled = output.TextLength != 0; } }
-        }
-
-        private static string[] Chunk(string text, int limit)
-        {
-            if (text.Length <= limit) return new[] { text };
-            var chunks = new System.Collections.Generic.List<string>();
-            var start = 0;
-            while (start < text.Length)
-            {
-                var length = Math.Min(limit, text.Length - start);
-                if (start + length < text.Length)
-                {
-                    var newline = text.LastIndexOf('\n', start + length - 1, length);
-                    if (newline > start + length / 2) length = newline - start + 1;
-                }
-                chunks.Add(text.Substring(start, length).Trim());
-                start += length;
-            }
-            return chunks.Where(chunk => chunk.Length != 0).ToArray();
-        }
 
         private bool HasKey()
         {
@@ -669,6 +840,54 @@ namespace YTranslate
                 graphics.FillPath(brush, path);
                 using (var pen = new Pen(primary ? fill : Theme.Line, 1f))
                     graphics.DrawPath(pen, path);
+                TextRenderer.DrawText(graphics, Text, Font, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height), ink,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            }
+        }
+    }
+
+    internal sealed class BrowserTab : Button
+    {
+        private bool active;
+        private bool hovered;
+
+        public BrowserTab(string text, bool active)
+        {
+            Text = text;
+            this.active = active;
+            Size = new Size(128, 34);
+            Margin = new Padding(8, 4, 0, 0);
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        }
+
+        public bool Active
+        {
+            get { return active; }
+            set { active = value; Invalidate(); }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hovered = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var graphics = e.Graphics;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.Clear(Parent == null ? Theme.Green : Parent.BackColor);
+            if (active)
+            {
+                var radius = Theme.DpiScale(this, 9);
+                var bounds = new Rectangle(0, 0, ClientSize.Width - 1, ClientSize.Height + radius);
+                using (var path = Theme.RoundedRect(bounds, radius))
+                using (var brush = new SolidBrush(Theme.Canvas))
+                    graphics.FillPath(brush, path);
+                TextRenderer.DrawText(graphics, Text, Font, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height), Theme.Ink,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            }
+            else
+            {
+                var ink = Color.FromArgb(hovered ? 255 : 205, 255, 255, 255);
                 TextRenderer.DrawText(graphics, Text, Font, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height), ink,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
             }
