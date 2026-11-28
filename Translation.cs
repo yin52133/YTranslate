@@ -56,6 +56,12 @@ namespace YTranslate
 
         public static async Task<string> Run(TranslationOptions settings, string text, string source, string target, CancellationToken token)
         {
+            return await Run(settings, text, source, target, null, token).ConfigureAwait(false);
+        }
+
+        public static async Task<string> Run(TranslationOptions settings, string text, string source, string target,
+            Action<string> partial, CancellationToken token)
+        {
             var endpoint = settings.Endpoint("chat/completions");
             var instructions = "You are a translator. " +
                 (source.Length == 0 ? "Detect the source language. " : "The source language is " + source + ". ") +
@@ -76,11 +82,65 @@ namespace YTranslate
             }
             if (thinking) payload.reasoning_effort = settings.Thinking;
             const string invalid = "API 未返回有效译文，请核对 API 地址和模型。";
+            if (partial != null)
+                return await Stream(settings, endpoint, payload, partial, invalid, token).ConfigureAwait(false);
             var result = await Request<Completion>(settings, HttpMethod.Post, endpoint, payload, invalid, token).ConfigureAwait(false);
             var message = result == null || result.choices == null || result.choices.Length == 0 ||
                 result.choices[0] == null ? null : result.choices[0].message;
             if (message == null || string.IsNullOrWhiteSpace(message.content)) throw new InvalidOperationException(invalid);
             return message.content.Trim();
+        }
+
+        private static async Task<string> Stream(TranslationOptions settings, Uri endpoint, ChatRequest payload,
+            Action<string> partial, string invalid, CancellationToken token)
+        {
+            payload.stream = true;
+            if (string.IsNullOrWhiteSpace(settings.ApiKey)) throw new ArgumentException("请先填写 API Key。");
+            foreach (var ch in settings.ApiKey)
+                if (ch <= ' ' || ch >= 127) throw new ArgumentException("API Key 包含无效字符。");
+            using (var request = new HttpRequestMessage(HttpMethod.Post, endpoint))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.ApiKey);
+                using (var bytes = new MemoryStream())
+                {
+                    new DataContractJsonSerializer(typeof(ChatRequest)).WriteObject(bytes, payload);
+                    request.Content = new ByteArrayContent(bytes.GetBuffer(), 0, (int)bytes.Length);
+                }
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                using (var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
+                {
+                    if (!response.IsSuccessStatusCode) throw new InvalidOperationException(ApiError(response.StatusCode));
+                    using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    using (var reader = new StreamReader(stream))
+                    {
+                        var builder = new System.Text.StringBuilder();
+                        var serializer = new DataContractJsonSerializer(typeof(StreamChunk));
+                        while (!reader.EndOfStream)
+                        {
+                            var line = await reader.ReadLineAsync().ConfigureAwait(false);
+                            token.ThrowIfCancellationRequested();
+                            if (line == null || !line.StartsWith("data:")) continue;
+                            var data = line.Substring(5).Trim();
+                            if (data.Length == 0) continue;
+                            if (data == "[DONE]") break;
+                            StreamChunk chunk;
+                            try
+                            {
+                                using (var memory = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(data)))
+                                    chunk = (StreamChunk)serializer.ReadObject(memory);
+                            }
+                            catch (SerializationException) { continue; }
+                            var choice = chunk == null || chunk.choices == null || chunk.choices.Length == 0 ? null : chunk.choices[0];
+                            var delta = choice == null || choice.delta == null ? null : choice.delta.content;
+                            if (string.IsNullOrEmpty(delta)) continue;
+                            builder.Append(delta);
+                            partial(builder.ToString());
+                        }
+                        if (builder.Length == 0) throw new InvalidOperationException(invalid);
+                        return builder.ToString().Trim();
+                    }
+                }
+            }
         }
 
         private static async Task<T> Request<T>(TranslationOptions settings, HttpMethod method, Uri endpoint,
@@ -140,6 +200,7 @@ namespace YTranslate
             [DataMember(EmitDefaultValue = false)] public Thinking thinking;
             [DataMember(EmitDefaultValue = false)] public string reasoning_effort;
             [DataMember(EmitDefaultValue = false)] public double? temperature;
+            [DataMember(EmitDefaultValue = false)] public bool? stream;
         }
 
         [DataContract]
@@ -158,5 +219,12 @@ namespace YTranslate
         private sealed class ModelList { [DataMember] public ModelItem[] data { get; set; } }
         [DataContract]
         private sealed class ModelItem { [DataMember] public string id { get; set; } }
+        [DataContract]
+        private sealed class StreamChunk { [DataMember] public StreamChoice[] choices { get; set; } }
+        [DataContract]
+        private sealed class StreamChoice { [DataMember] public StreamDelta delta { get; set; } }
+        [DataContract]
+        private sealed class StreamDelta { [DataMember] public string content { get; set; } }
+
     }
 }

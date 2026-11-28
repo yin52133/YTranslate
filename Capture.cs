@@ -31,30 +31,43 @@ namespace YTranslate
         }
     }
 
-    internal static class ScreenOcr
+    internal static class WinRt
     {
-        // The Windows-supplied WinMDs are split by namespace. Resolve the Framework WinRT
-        // adapter at runtime, where the projected IAsyncOperation identity is unified.
-        private static readonly System.Reflection.MethodInfo AsTask = typeof(WindowsRuntimeSystemExtensions).GetMethods()
+        private static readonly System.Reflection.MethodInfo AsyncOperationTask = typeof(WindowsRuntimeSystemExtensions).GetMethods()
             .Single(method => method.Name == "AsTask" && method.IsGenericMethodDefinition &&
                 method.GetGenericArguments().Length == 1 && method.GetParameters().Length == 1 &&
-                method.GetParameters()[0].ParameterType.GetGenericTypeDefinition().FullName == "Windows.Foundation.IAsyncOperation`1")
-            .MakeGenericMethod(typeof(OcrResult));
+                method.GetParameters()[0].ParameterType.GetGenericTypeDefinition().FullName == "Windows.Foundation.IAsyncOperation`1");
+        private static readonly System.Reflection.MethodInfo AsyncActionTask = typeof(WindowsRuntimeSystemExtensions).GetMethods()
+            .Single(method => method.Name == "AsTask" && !method.IsGenericMethodDefinition && method.GetParameters().Length == 1 &&
+                method.GetParameters()[0].ParameterType.FullName == "Windows.Foundation.IAsyncAction");
 
+        public static Task<T> Await<T>(object operation)
+        {
+            return (Task<T>)AsyncOperationTask.MakeGenericMethod(typeof(T)).Invoke(null, new object[] { operation });
+        }
+
+        public static Task Await(object action)
+        {
+            return (Task)AsyncActionTask.Invoke(null, new object[] { action });
+        }
+    }
+
+    internal static class ScreenOcr
+    {
         public static async Task<string> Read(Bitmap image, string locale)
+        {
+            using (var pixels = Pixels(image))
+                return await ReadCore(pixels, locale).ConfigureAwait(false);
+        }
+
+        public static async Task<string> ReadCore(SoftwareBitmap pixels, string locale)
         {
             var engine = locale.Length == 0 ? OcrEngine.TryCreateFromUserProfileLanguages() :
                 OcrEngine.TryCreateFromLanguage(new Language(locale));
             if (engine == null) throw new InvalidOperationException("未安装对应的 Windows OCR 语言包，请在系统语言设置中安装或将输入语言设为自动。");
-            using (var pixels = Pixels(image))
-            {
-                var operation = engine.RecognizeAsync(pixels);
-                var task = (Task<OcrResult>) AsTask.Invoke(null, new object[] { operation });
-                var result = await task.ConfigureAwait(false);
-                return string.Join(Environment.NewLine, result.Lines.Select(line => line.Text)).Trim();
-            }
+            var result = await WinRt.Await<OcrResult>(engine.RecognizeAsync(pixels)).ConfigureAwait(false);
+            return string.Join(Environment.NewLine, result.Lines.Select(line => line.Text)).Trim();
         }
-
         private static SoftwareBitmap Pixels(Bitmap image)
         {
             var maximum = (int)OcrEngine.MaxImageDimension;
@@ -120,12 +133,19 @@ namespace YTranslate
         private readonly Rectangle hint;
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private readonly SolidBrush shade = new SolidBrush(Color.FromArgb(132, 9, 22, 18));
+        private readonly SolidBrush veilBrush = new SolidBrush(Color.FromArgb(208, 23, 55, 46));
         private readonly SolidBrush badge = new SolidBrush(Theme.Green);
         private readonly Pen border = new Pen(Color.FromArgb(103, 206, 163), 2);
         private readonly ToolTip tips = new ToolTip();
+        private string veilText;
+        private Rectangle veil = Rectangle.Empty;
+        private Rectangle copyHit, closeHit;
+        private int hoveredChip; // 0 none, 1 copy, 2 close
+        private bool copyFlash, translationReady;
         private Point origin;
         private Rectangle selection;
         private bool dragging, submitted;
+        private Font veilFont;
 
         public CaptureWindow(Rectangle bounds, Bitmap image, Settings config, string ocrLocale, string sourceLanguage, string targetLanguage)
         {
@@ -160,30 +180,44 @@ namespace YTranslate
             e.Graphics.FillRectangle(shade, clip);
             var exposed = Rectangle.Intersect(clip, selection);
             if (!exposed.IsEmpty) e.Graphics.DrawImage(desktop, exposed, exposed, GraphicsUnit.Pixel);
-            if (!selection.IsEmpty) e.Graphics.DrawRectangle(border, selection);
+            if (!selection.IsEmpty && !submitted) e.Graphics.DrawRectangle(border, selection);
             if (!submitted && clip.IntersectsWith(hint))
             {
                 e.Graphics.FillRectangle(badge, hint);
                 TextRenderer.DrawText(e.Graphics, "拖动框选翻译区域  ·  Esc 取消", Font, hint, Color.White,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
+            PaintVeil(e.Graphics, clip);
+
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
             if (e.Button == MouseButtons.Right) { Close(); return; }
-            if (e.Button != MouseButtons.Left || submitted) return;
+            if (e.Button != MouseButtons.Left || submitted)
+            {
+                if (!submitted || e.Button != MouseButtons.Left) return;
+                if (copyHit.Contains(e.Location) && translationReady)
+                {
+                    copyFlash = Theme.Copy(veilText ?? "");
+                    Invalidate(copyHit);
+                    Invalidate(TextArea());
+                    using (var timer = new System.Windows.Forms.Timer { Interval = 1500 })
+                    {
+                        timer.Tick += delegate { copyFlash = false; timer.Stop(); timer.Dispose(); Invalidate(TextArea()); };
+                        timer.Start();
+                    }
+                    return;
+                }
+                if (closeHit.Contains(e.Location) || !veil.Contains(e.Location)) { Close(); return; }
+                return;
+            }
             dragging = true;
             origin = e.Location;
             Capture = true;
         }
 
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            base.OnMouseMove(e);
-            if (dragging) UpdateSelection(e.Location);
-        }
 
         protected override async void OnMouseUp(MouseEventArgs e)
         {
@@ -245,34 +279,102 @@ namespace YTranslate
             Invalidate(Rectangle.FromLTRB(overlap.Right, overlap.Top, rect.Right, overlap.Bottom));
         }
 
+        private Rectangle TextArea()
+        {
+            if (veil.IsEmpty) return Rectangle.Empty;
+            return new Rectangle(veil.Left + 16, veil.Top + 42, veil.Width - 116, veil.Height - 56);
+        }
+
+        private void LayoutVeil()
+        {
+            var text = veilText ?? "";
+            var width = Math.Max(selection.Width, 260);
+            var area = TextRenderer.MeasureText(text.Length == 0 ? "…" : text, VeilFont(),
+                new Size(Math.Max(80, width - 116), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            var desired = Math.Max(selection.Height, area.Height + 56);
+            var work = Screen.FromPoint(PointToScreen(new Point(selection.Left + selection.Width / 2,
+                selection.Top + selection.Height / 2))).WorkingArea;
+            work.Location = PointToClient(work.Location);
+            desired = Math.Min(desired, Math.Max(120, work.Height - 20));
+            var top = selection.Top + desired <= work.Bottom - 4 ? selection.Top :
+                Math.Max(work.Top + 4, selection.Bottom - desired);
+            var left = Math.Max(work.Left + 4, Math.Min(selection.Left, work.Right - width - 4));
+            var next = new Rectangle(left, top, width, desired);
+            var repaint = Rectangle.Union(veil.IsEmpty ? Rectangle.Empty : Rectangle.Inflate(veil, 1, 1),
+                Rectangle.Inflate(next, 1, 1));
+            veil = next;
+            copyHit = new Rectangle(veil.Right - 66, veil.Top + 8, 26, 26);
+            closeHit = new Rectangle(veil.Right - 34, veil.Top + 8, 26, 26);
+            Invalidate(repaint);
+        }
+
+        private Font VeilFont()
+        {
+            if (veilFont == null) veilFont = new Font("Microsoft YaHei UI", 10.5f);
+            return veilFont;
+        }
+
+        private void PaintVeil(Graphics graphics, Rectangle clip)
+        {
+            if (!submitted || veil.IsEmpty || !clip.IntersectsWith(veil)) return;
+            var painted = Rectangle.Intersect(clip, veil);
+            using (var path = Theme.RoundedRect(veil, 8))
+            {
+                graphics.FillPath(veilBrush, path);
+                using (var pen = new Pen(Color.FromArgb(120, 103, 206, 163), 1.2f))
+                    graphics.DrawPath(pen, path);
+            }
+            PaintChip(graphics, copyHit, hoveredChip == 1, translationReady ? copyFlash ? Color.FromArgb(120, 220, 190) : Color.White : Color.FromArgb(130, 255, 255, 255), 1);
+            PaintChip(graphics, closeHit, hoveredChip == 2, Color.White, 2);
+            var area = TextArea();
+            if (!area.IntersectsWith(clip)) return;
+            var text = veilText ?? "";
+            TextRenderer.DrawText(graphics, copyFlash ? "已复制 ✓  " + text : text, VeilFont(), area,
+                Color.White, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+        }
+
+        private void PaintChip(Graphics graphics, Rectangle chip, bool hover, Color ink, int kind)
+        {
+            if (!veil.IntersectsWith(chip)) return;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var fill = new SolidBrush(Color.FromArgb(hover ? 66 : 34, 255, 255, 255)))
+                graphics.FillEllipse(fill, chip);
+            var cx = chip.Left + chip.Width / 2f;
+            var cy = chip.Top + chip.Height / 2f;
+            graphics.TranslateTransform(cx, cy);
+            using (var pen = new Pen(ink, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            {
+                if (kind == 1)
+                {
+                    graphics.DrawRectangle(pen, -3.5f, -2.5f, 8, 9.5f);
+                    graphics.DrawLines(pen, new[] { new PointF(1.5f, -4.5f), new PointF(1.5f, -6.5f), new PointF(-5.5f, -6.5f), new PointF(-5.5f, 4.5f), new PointF(-4f, 4.5f) });
+                }
+                else
+                {
+                    graphics.DrawLine(pen, -4, -4, 4, 4);
+                    graphics.DrawLine(pen, -4, 4, 4, -4);
+                }
+            }
+            graphics.ResetTransform();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (dragging) { UpdateSelection(e.Location); return; }
+            if (!submitted) return;
+            var hover = copyHit.Contains(e.Location) ? 1 : closeHit.Contains(e.Location) ? 2 : 0;
+            if (hover == hoveredChip) return;
+            var previous = hoveredChip;
+            hoveredChip = hover;
+            if (previous == 1 || hover == 1) Invalidate(copyHit);
+            if (previous == 2 || hover == 2) Invalidate(closeHit);
+        }
+
         private async Task ShowResult()
         {
-            var frame = new TableLayoutPanel { ColumnCount = 3, RowCount = 2, Padding = new Padding(10, 6, 7, 9),
-                BackColor = Color.White, Bounds = ResultBounds() };
-            frame.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            frame.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            frame.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            frame.RowStyles.Add(new RowStyle(SizeType.Absolute, 39));
-            frame.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            var title = Theme.Label("截图译文", Theme.Ink);
-            title.Font = Theme.Heading;
-            title.Anchor = AnchorStyles.Left;
-            var result = Theme.Editor("截图翻译结果", true);
-            result.Text = "正在识别选区…";
-            var copy = new IconButton("复制截图译文", IconKind.Copy) { Enabled = false };
-            var close = new IconButton("关闭截图翻译", IconKind.Close);
-            tips.SetToolTip(copy, "复制译文");
-            tips.SetToolTip(close, "关闭（Esc）");
-            copy.Click += delegate { title.Text = Theme.Copy(result.Text) ? "已复制" : "剪贴板暂不可用"; };
-            close.Click += delegate { Close(); };
-            frame.Controls.Add(title, 0, 0);
-            frame.Controls.Add(copy, 1, 0);
-            frame.Controls.Add(close, 2, 0);
-            var body = new EditorBorder(result);
-            frame.Controls.Add(body, 0, 1);
-            frame.SetColumnSpan(body, 3);
-            Controls.Add(frame);
-
+            veilText = "正在识别选区…";
+            LayoutVeil();
             var token = lifetime.Token;
             try
             {
@@ -280,28 +382,39 @@ namespace YTranslate
                 using (var region = desktop.Clone(selection, PixelFormat.Format32bppRgb))
                     text = await Task.Run(() => ScreenOcr.Read(region, locale), token);
                 if (token.IsCancellationRequested) return;
-                if (text.Length == 0) { result.Text = "未识别到文字，请缩小范围或选择清晰文字。"; return; }
-                result.Text = "正在翻译…";
-                var translated = await Translation.Run(settings, text, source, target, token);
+                if (text.Length == 0) { veilText = "未识别到文字，请缩小范围或选择清晰文字。"; LayoutVeil(); return; }
+                veilText = "";
+                long lastPaint = System.Diagnostics.Stopwatch.GetTimestamp();
+                var frequency = System.Diagnostics.Stopwatch.Frequency;
+                await Translation.Run(settings, text, source, target, partial =>
+                {
+                    if (token.IsCancellationRequested) return;
+                    veilText = partial;
+                    var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (now - lastPaint < frequency / 20) return;
+                    lastPaint = now;
+                    BeginInvoke((Action)LayoutVeil);
+                }, token);
                 if (token.IsCancellationRequested) return;
-                result.Text = translated;
-                copy.Enabled = true;
+                translationReady = true;
+                LayoutVeil();
             }
-            catch (Exception error) { if (!token.IsCancellationRequested) result.Text = Translation.ErrorMessage(error); }
+            catch (Exception error)
+            {
+                if (!token.IsCancellationRequested)
+                    BeginInvoke((Action)delegate { veilText = Translation.ErrorMessage(error); LayoutVeil(); });
+            }
         }
 
-        private Rectangle ResultBounds()
+        protected override void Dispose(bool disposing)
         {
-            var work = Screen.FromPoint(PointToScreen(new Point(selection.Left + selection.Width / 2,
-                selection.Top + selection.Height / 2))).WorkingArea;
-            work.Location = PointToClient(work.Location);
-            const int gap = 10;
-            var width = Math.Min(work.Width - gap * 2, Math.Max(380, Math.Min(630, selection.Width)));
-            var height = Math.Min(work.Height - gap * 2, 184);
-            var below = selection.Bottom + gap;
-            var above = selection.Top - gap - height;
-            var top = below + height <= work.Bottom - gap ? below : above >= work.Top + gap ? above : work.Bottom - height - gap;
-            return new Rectangle(Math.Max(work.Left + gap, Math.Min(selection.Left, work.Right - width - gap)), top, width, height);
+            if (disposing)
+            {
+                veilBrush.Dispose();
+                if (veilFont != null) veilFont.Dispose();
+            }
+            base.Dispose(disposing);
         }
+
     }
 }

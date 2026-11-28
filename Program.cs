@@ -3,6 +3,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -34,10 +36,12 @@ namespace YTranslate
         private readonly RichTextBox output = Theme.Editor("翻译结果", true);
         private readonly ComboBox source = Theme.Picker("输入语言", Names, 0);
         private readonly ComboBox target = Theme.Picker("输出语言", Names, 0);
+        private readonly IconButton swap = new IconButton("交换语言", IconKind.Swap);
         private readonly Label status = Theme.Label("", Theme.Muted);
         private readonly Button run = Theme.Button("翻译", true);
         private readonly Button copy = Theme.Button("复制", false);
         private readonly Button capture = Theme.Button("截图翻译", false);
+        private readonly Button file = Theme.Button("文档翻译", false);
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private readonly NotifyIcon tray;
         private Settings settings;
@@ -58,13 +62,13 @@ namespace YTranslate
             BackColor = Theme.Canvas;
             if (minimized) WindowState = FormWindowState.Minimized;
             try { settings = Settings.Load(); }
-            catch (Exception) { settings = new Settings(); status.Text = "设置无法读取，请重新填写。"; }
+            catch (Exception) { settings = new Settings(); status.ForeColor = Theme.Error; status.Text = "设置无法读取，请重新填写。"; }
 
             const int inset = 24;
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
                 Margin = Padding.Empty };
             root.SuspendLayout();
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 59));
@@ -92,13 +96,29 @@ namespace YTranslate
             header.Controls.Add(git, 2, 0);
             root.Controls.Add(header, 0, 0);
 
-            var editors = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+            swap.Anchor = AnchorStyles.None;
+            swap.Size = new Size(30, 30);
+            swap.FlatAppearance.BorderColor = Theme.Line;
+            swap.FlatAppearance.BorderSize = 1;
+            swap.BackColor = Color.White;
+            swap.ForeColor = Theme.Green;
+            swap.Click += delegate
+            {
+                var picked = source.SelectedIndex;
+                source.SelectedIndex = target.SelectedIndex;
+                target.SelectedIndex = picked;
+            };
+
+            var editors = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
                 Margin = new Padding(inset, 16, inset, 0) };
             editors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            editors.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
             editors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             output.BackColor = Theme.Result;
-            editors.Controls.Add(EditorPanel("原文", input, source, new Padding(0, 0, 9, 0)), 0, 0);
-            editors.Controls.Add(EditorPanel("译文", output, target, new Padding(9, 0, 0, 0)), 1, 0);
+            editors.Controls.Add(EditorPanel("原文", input, source, inputHint, new Padding(0, 0, 0, 0)), 0, 0);
+            editors.Controls.Add(EditorPanel("译文", output, target, outputHint, new Padding(0, 0, 0, 0)), 2, 0);
+            editors.Controls.Add(swap, 1, 0);
+
             root.Controls.Add(editors, 0, 1);
 
             status.Dock = DockStyle.Fill;
@@ -108,21 +128,17 @@ namespace YTranslate
             root.Controls.Add(status, 0, 2);
 
             var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
-                Margin = Padding.Empty, Padding = new Padding(inset, 11, inset, 0), BackColor = Color.White };
-            footer.Paint += delegate(object sender, PaintEventArgs e)
-            {
-                using (var pen = new Pen(Theme.Line))
-                    e.Graphics.DrawLine(pen, 0, 0, footer.ClientSize.Width, 0);
-            };
+                Margin = Padding.Empty, Padding = new Padding(inset, 8, inset, 0), BackColor = Theme.Canvas };
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             var buttons = Theme.Actions();
             buttons.Controls.Add(run);
             buttons.Controls.Add(copy);
+            buttons.Controls.Add(file);
+
             copy.Enabled = false;
             capture.Width = 112;
-            capture.BackColor = Theme.Pale;
             capture.Margin = Padding.Empty;
             footer.Controls.Add(buttons, 0, 0);
             footer.Controls.Add(capture, 2, 0);
@@ -131,13 +147,26 @@ namespace YTranslate
             gear.Click += delegate { OpenSettings(); };
             git.Click += delegate { OpenRepository(); };
             run.Click += async delegate { await Translate(); };
-            copy.Click += delegate { status.Text = Theme.Copy(output.Text) ? "已复制译文" : "剪贴板暂不可用"; };
+            copy.Click += delegate { var copied = Theme.Copy(output.Text); SetStatus(copied ? "已复制译文" : "剪贴板暂不可用", copied ? StatusTone.Success : StatusTone.Error); };
             capture.Click += async delegate { await Screenshot(); };
+            file.Click += async delegate { await TranslateFile(); };
+            input.TextChanged += delegate { UpdateHints(); };
+            input.GotFocus += delegate { UpdateHints(); };
+            input.LostFocus += delegate { UpdateHints(); };
+            output.TextChanged += delegate { UpdateHints(); };
             var tips = new ToolTip();
             tips.SetToolTip(gear, "设置");
             tips.SetToolTip(git, "打开 Git 仓库");
             tips.SetToolTip(copy, "复制译文");
-            tips.SetToolTip(capture, "拖动框选；截图在本机识字，仅将选区文字发送给模型");
+            tips.SetToolTip(run, "翻译输入内容 (Ctrl+Enter)");
+            tips.SetToolTip(swap, "交换输入和输出语言");
+            tips.SetToolTip(file, "翻译 txt / docx / pdf 文档并保存为文本");
+
+            inputHint.Font = outputHint.Font = Theme.EditorText;
+            inputHint.Cursor = outputHint.Cursor = Cursors.IBeam;
+            inputHint.Click += delegate { input.Focus(); };
+            outputHint.Click += delegate { input.Focus(); };
+
             var trayMenu = new ContextMenuStrip();
             trayMenu.Items.Add("截图翻译", null, async delegate { await Screenshot(); });
             trayMenu.Items.Add("退出程序", null, delegate { Application.Exit(); });
@@ -159,21 +188,23 @@ namespace YTranslate
                 lifetime.Dispose();
             };
             ActiveControl = input;
+            UpdateHints();
+
             root.ResumeLayout(false);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
             ResumeLayout(true);
         }
 
-        private static Control EditorPanel(string title, RichTextBox editor, ComboBox language, Padding margin)
+        private static Control EditorPanel(string title, RichTextBox editor, ComboBox language, Label hint, Padding margin)
         {
             var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
             panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
             panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 1));
             panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
-                Margin = Padding.Empty, Padding = new Padding(14, 0, 12, 0),
-                BackColor = editor.ReadOnly ? Theme.Pale : Theme.Canvas };
+                Margin = Padding.Empty, Padding = new Padding(16, 0, 12, 0),
+                BackColor = editor.BackColor };
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             var label = Theme.Label(title, Theme.Ink);
@@ -190,34 +221,172 @@ namespace YTranslate
             var writingArea = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(14, 12, 14, 12),
                 BackColor = editor.BackColor };
             writingArea.Controls.Add(editor);
+            if (hint != null)
+            {
+                hint.AutoSize = true;
+                hint.Location = new Point(17, 15);
+                hint.BackColor = editor.BackColor;
+                writingArea.Controls.Add(hint);
+                writingArea.Controls.SetChildIndex(hint, 0);
+            }
             panel.Controls.Add(writingArea, 0, 2);
-            return new EditorBorder(panel) { Padding = new Padding(1), Margin = margin, BackColor = editor.BackColor };
+            var card = new EditorBorder(panel) { Padding = new Padding(1), Margin = margin, BackColor = editor.BackColor };
+            editor.GotFocus += delegate { card.FocusedInside = true; };
+            editor.LostFocus += delegate { card.FocusedInside = false; };
+            return card;
+        }
+
+        private readonly Label inputHint = Theme.Label("输入或粘贴文字，Ctrl+Enter 翻译", Theme.Muted);
+        private readonly Label outputHint = Theme.Label("译文将显示在这里", Theme.Muted);
+
+        private void UpdateHints()
+        {
+            if (IsDisposed) return;
+            inputHint.Visible = input.TextLength == 0;
+            outputHint.Visible = output.TextLength == 0;
+        }
+
+        private enum StatusTone { Neutral, Success, Error }
+
+        private void SetStatus(string text, StatusTone tone = StatusTone.Neutral)
+        {
+            status.Text = text;
+            status.ForeColor = tone == StatusTone.Success ? Theme.Green :
+                tone == StatusTone.Error ? Theme.Error : Theme.Muted;
+        }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys keys)
+        {
+            if (keys == (Keys.Control | Keys.Enter))
+            {
+                BeginInvoke((Action)(async () => await Translate()));
+                return true;
+            }
+            return base.ProcessCmdKey(ref message, keys);
         }
 
         private async Task Translate()
         {
             if (!run.Enabled) return;
             var text = input.Text.Trim();
-            if (text.Length == 0) { status.Text = "请输入要翻译的内容。"; input.Focus(); return; }
+            if (text.Length == 0) { SetStatus("请输入要翻译的内容。"); input.Focus(); return; }
             if (!HasKey()) return;
             run.Enabled = copy.Enabled = false;
             output.Clear();
-            status.Text = "正在翻译…";
+            SetStatus("正在翻译…");
             try
             {
-                var result = await Translation.Run(settings, text, Languages[source.SelectedIndex], Languages[target.SelectedIndex], lifetime.Token);
+                var result = await Translation.Run(settings, text, Languages[source.SelectedIndex], Languages[target.SelectedIndex], partial =>
+                {
+                    BeginInvoke((Action)delegate { if (!IsDisposed) output.Text = partial; });
+                }, lifetime.Token);
                 if (IsDisposed) return;
                 output.Text = result;
-                status.Text = "翻译完成";
+                SetStatus("翻译完成", StatusTone.Success);
+
             }
-            catch (Exception error) { if (!IsDisposed) status.Text = Translation.ErrorMessage(error); }
+            catch (Exception error) { if (!IsDisposed) SetStatus(Translation.ErrorMessage(error), StatusTone.Error); }
             finally { if (!IsDisposed) { run.Enabled = true; copy.Enabled = output.TextLength != 0; } }
+        }
+
+        private async Task TranslateFile()
+        {
+            if (!run.Enabled) return;
+            if (!HasKey()) return;
+            string path;
+            using (var picker = new OpenFileDialog
+            {
+                Title = "选择要翻译的文档",
+                Filter = "可翻译文档 (*.txt;*.docx;*.pdf)|*.txt;*.docx;*.pdf|所有文件 (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false
+            })
+            {
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                path = picker.FileName;
+            }
+            run.Enabled = copy.Enabled = file.Enabled = capture.Enabled = false;
+            try
+            {
+                SetStatus("正在读取文档…");
+                var text = await Task.Run(() => Documents.Extract(path, Locales[source.SelectedIndex])).ConfigureAwait(true);
+                if (IsDisposed) return;
+                if (text.Length == 0) { SetStatus("文档中没有可翻译的文字。", StatusTone.Error); return; }
+                if (input.TextLength == 0) input.Text = text.Length <= 30000 ? text : text.Substring(0, 30000);
+                var chunks = Chunk(text, 3500);
+                var confirm = MessageBox.Show(this,
+                    "文档《" + Path.GetFileName(path) + "》共 " + text.Length.ToString("N0") + " 字，将分 " + chunks.Length +
+                    " 段翻译并调用模型 API。继续吗？", "YTranslate · 文档翻译", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+                if (confirm != DialogResult.OK) { SetStatus("已取消文档翻译。"); return; }
+                output.Clear();
+                var done = 0;
+                var sourceName = Languages[source.SelectedIndex];
+                var targetName = Languages[target.SelectedIndex];
+                var translated = new string[chunks.Length];
+                using (var slots = new SemaphoreSlim(3))
+                {
+                    var jobs = chunks.Select(async (chunk, index) =>
+                    {
+                        await slots.WaitAsync(lifetime.Token).ConfigureAwait(false);
+                        try
+                        {
+                            translated[index] = await Translation.Run(settings, chunk, sourceName, targetName, lifetime.Token).ConfigureAwait(false);
+                        }
+                        finally { slots.Release(); }
+                        var finished = Interlocked.Increment(ref done);
+                        if (!IsDisposed) BeginInvoke((Action)delegate { SetStatus("正在翻译文档 " + finished + "/" + chunks.Length + "…"); });
+                    });
+                    await Task.WhenAll(jobs).ConfigureAwait(true);
+                }
+                if (IsDisposed) return;
+                var resultText = string.Join(Environment.NewLine + Environment.NewLine, translated);
+                output.Text = resultText;
+                var defaultName = Path.Combine(Path.GetDirectoryName(path),
+                    Path.GetFileNameWithoutExtension(path) + ".译文.txt");
+                using (var save = new SaveFileDialog
+                {
+                    Title = "保存译文",
+                    Filter = "文本文件 (*.txt)|*.txt",
+                    FileName = defaultName,
+                    OverwritePrompt = true
+                })
+                {
+                    if (save.ShowDialog(this) == DialogResult.OK)
+                    {
+                        File.WriteAllText(save.FileName, resultText, new System.Text.UTF8Encoding(true));
+                        SetStatus("翻译完成，已保存 " + Path.GetFileName(save.FileName), StatusTone.Success);
+                        return;
+                    }
+                }
+                SetStatus("翻译完成，译文在右侧。", StatusTone.Success);
+            }
+            catch (Exception error) { if (!IsDisposed) SetStatus(Translation.ErrorMessage(error), StatusTone.Error); }
+            finally { if (!IsDisposed) { run.Enabled = capture.Enabled = file.Enabled = true; copy.Enabled = output.TextLength != 0; } }
+        }
+
+        private static string[] Chunk(string text, int limit)
+        {
+            if (text.Length <= limit) return new[] { text };
+            var chunks = new System.Collections.Generic.List<string>();
+            var start = 0;
+            while (start < text.Length)
+            {
+                var length = Math.Min(limit, text.Length - start);
+                if (start + length < text.Length)
+                {
+                    var newline = text.LastIndexOf('\n', start + length - 1, length);
+                    if (newline > start + length / 2) length = newline - start + 1;
+                }
+                chunks.Add(text.Substring(start, length).Trim());
+                start += length;
+            }
+            return chunks.Where(chunk => chunk.Length != 0).ToArray();
         }
 
         private bool HasKey()
         {
             if (!string.IsNullOrWhiteSpace(settings.ApiKey)) return true;
-            status.Text = "未设置 API Key；请点击右上角齿轮。";
+            SetStatus("未设置 API Key；请点击右上角齿轮。", StatusTone.Error);
             if (!Visible || WindowState == FormWindowState.Minimized)
                 tray.ShowBalloonTip(3000, "YTranslate", status.Text, ToolTipIcon.Warning);
             return false;
@@ -239,7 +408,7 @@ namespace YTranslate
                     overlay.ShowDialog();
                 }
             }
-            catch (Exception) { if (!IsDisposed) status.Text = "无法获取屏幕截图。"; }
+            catch (Exception) { if (!IsDisposed) SetStatus("无法获取屏幕截图。", StatusTone.Error); }
             finally
             {
                 selecting = false;
@@ -256,7 +425,7 @@ namespace YTranslate
                 using (var dialog = new SettingsDialog(settings, Startup.Read() != null, ApplySettings))
                     dialog.ShowDialog(this);
             }
-            catch (Exception) { status.Text = "无法读取 Windows 启动设置。"; }
+            catch (Exception) { SetStatus("无法读取 Windows 启动设置。", StatusTone.Error); }
             finally { configuring = false; }
         }
 
@@ -281,14 +450,14 @@ namespace YTranslate
                 hotkeyId = nextId;
             }
             settings = next;
-            status.Text = "已保存设置";
+            SetStatus("已保存设置", StatusTone.Success);
         }
 
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
             if (!Hotkey.Register(Handle, hotkeyId, (Keys)settings.Hotkey))
-                status.Text = "截图快捷键被占用，可在设置中更换。";
+                SetStatus("截图快捷键被占用，可在设置中更换。", StatusTone.Error);
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
@@ -329,7 +498,7 @@ namespace YTranslate
             {
                 using (Process.Start(new ProcessStartInfo("https://github.com/yin52133/YTranslate") { UseShellExecute = true })) { }
             }
-            catch (Win32Exception) { status.Text = "无法打开 Git 仓库。"; }
+            catch (Win32Exception) { SetStatus("无法打开 Git 仓库。", StatusTone.Error); }
         }
     }
 
@@ -384,15 +553,38 @@ namespace YTranslate
 
     internal static class Theme
     {
-        public static readonly Color Green = Color.FromArgb(35, 75, 64);
-        public static readonly Color GreenHover = Color.FromArgb(46, 92, 78);
-        public static readonly Color Canvas = Color.FromArgb(245, 247, 246);
-        public static readonly Color Result = Color.FromArgb(247, 251, 248);
-        public static readonly Color Pale = Color.FromArgb(239, 244, 241);
-        public static readonly Color Line = Color.FromArgb(193, 208, 200);
-        public static readonly Color EditorLine = Color.FromArgb(120, 142, 130);
-        public static readonly Color Ink = Color.FromArgb(26, 36, 32);
-        public static readonly Color Muted = Color.FromArgb(90, 105, 99);
+        public static readonly Color Green = Color.FromArgb(31, 74, 62);
+        public static readonly Color GreenHover = Color.FromArgb(42, 92, 77);
+        public static readonly Color GreenPressed = Color.FromArgb(24, 58, 48);
+        public static readonly Color Canvas = Color.FromArgb(243, 246, 244);
+        public static readonly Color Result = Color.FromArgb(248, 250, 249);
+        public static readonly Color Pale = Color.FromArgb(236, 242, 239);
+        public static readonly Color Line = Color.FromArgb(213, 224, 218);
+        public static readonly Color Ink = Color.FromArgb(28, 38, 34);
+        public static readonly Color Muted = Color.FromArgb(110, 124, 117);
+        public static readonly Color Error = Color.FromArgb(164, 58, 48);
+
+        internal static GraphicsPath RoundedRect(Rectangle bounds, int radius)
+        {
+            var path = new GraphicsPath();
+            var diameter = radius * 2;
+            if (diameter <= 1 || bounds.Width < diameter || bounds.Height < diameter)
+            {
+                path.AddRectangle(bounds);
+                return path;
+            }
+            path.AddArc(bounds.Left, bounds.Top, diameter, diameter, 180, 90);
+            path.AddArc(bounds.Right - diameter, bounds.Top, diameter, diameter, 270, 90);
+            path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0, 90);
+            path.AddArc(bounds.Left, bounds.Bottom - diameter, diameter, diameter, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        internal static int DpiScale(Control control, int value)
+        {
+            return Math.Max(1, (int)Math.Round(value * control.DeviceDpi / 96f));
+        }
         public static readonly Font Body = new Font("Microsoft YaHei UI", 9);
         public static readonly Font Heading = new Font("Microsoft YaHei UI", 10, FontStyle.Bold);
         public static readonly Font EditorText = new Font("Microsoft YaHei UI", 11);
@@ -400,12 +592,7 @@ namespace YTranslate
 
         public static Button Button(string text, bool primary)
         {
-            var button = new Button { Text = text, Size = new Size(84, 36), Margin = new Padding(0, 0, 8, 0),
-                BackColor = primary ? Green : Color.White, ForeColor = primary ? Color.White : Ink,
-                UseVisualStyleBackColor = false, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
-            button.FlatAppearance.BorderColor = primary ? Green : Line;
-            button.FlatAppearance.MouseOverBackColor = primary ? GreenHover : Pale;
-            return button;
+            return new SoftButton(text, primary);
         }
 
         public static FlowLayoutPanel Actions()
@@ -442,21 +629,100 @@ namespace YTranslate
         }
     }
 
+    internal sealed class SoftButton : Button
+    {
+        private readonly bool primary;
+        private bool hovered;
+        private bool pressed;
+
+        public SoftButton(string text, bool primary)
+        {
+            this.primary = primary;
+            Text = text;
+            Size = new Size(86, 36);
+            Margin = new Padding(0, 0, 8, 0);
+            Cursor = Cursors.Hand;
+            ForeColor = primary ? Color.White : Theme.Ink;
+            BackColor = primary ? Theme.Green : Color.White;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hovered = pressed = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { pressed = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var graphics = e.Graphics;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.Clear(Parent == null ? Theme.Canvas : Parent.BackColor);
+            var bounds = new Rectangle(0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+            Color fill;
+            if (!Enabled) fill = primary ? Theme.Pale : Color.FromArgb(247, 249, 248);
+            else if (primary) fill = pressed ? Theme.GreenPressed : hovered ? Theme.GreenHover : Theme.Green;
+            else fill = pressed ? Theme.Line : hovered ? Theme.Pale : Color.White;
+            var ink = !Enabled ? Theme.Muted : primary ? Color.White : Theme.Ink;
+            using (var path = Theme.RoundedRect(bounds, Theme.DpiScale(this, 8)))
+            using (var brush = new SolidBrush(fill))
+            {
+                graphics.FillPath(brush, path);
+                using (var pen = new Pen(primary ? fill : Theme.Line, 1f))
+                    graphics.DrawPath(pen, path);
+                TextRenderer.DrawText(graphics, Text, Font, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height), ink,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            }
+        }
+    }
+
     internal sealed class EditorBorder : Panel
     {
+        private bool focusedInside;
+        private Region region;
+
         public EditorBorder(Control editor)
         {
             Dock = DockStyle.Fill;
             Margin = Padding.Empty;
-            Padding = new Padding(12);
-            SetStyle(ControlStyles.ResizeRedraw, true);
+            Padding = new Padding(1);
+            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
             BackColor = editor.BackColor;
             Controls.Add(editor);
         }
 
+        public bool FocusedInside
+        {
+            get { return focusedInside; }
+            set
+            {
+                if (focusedInside == value) return;
+                focusedInside = value;
+                Invalidate();
+            }
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            var bounds = new Rectangle(Point.Empty, ClientSize);
+            if (bounds.Width < 3 || bounds.Height < 3) return;
+            using (var path = Theme.RoundedRect(bounds, Theme.DpiScale(this, 7)))
+            {
+                var next = new Region(path);
+                if (region != null) region.Dispose();
+                region = next;
+                Region = next;
+            }
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
-            ControlPaint.DrawBorder(e.Graphics, ClientRectangle, Theme.EditorLine, ButtonBorderStyle.Solid);
+            base.OnPaint(e);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var bounds = new Rectangle(0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+            using (var path = Theme.RoundedRect(bounds, Theme.DpiScale(this, 7)))
+            using (var pen = new Pen(focusedInside ? Theme.Green : Theme.Line, focusedInside ? 1.4f : 1f))
+                e.Graphics.DrawPath(pen, path);
         }
     }
 
@@ -474,7 +740,7 @@ namespace YTranslate
         }
     }
 
-    internal enum IconKind { Settings, Git, Copy, Close }
+    internal enum IconKind { Settings, Git, Copy, Close, Swap }
 
     internal sealed class IconButton : Button
     {
@@ -498,9 +764,19 @@ namespace YTranslate
         protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hovered = false; Invalidate(); base.OnMouseLeave(e); }
 
+
+        private void PaintChrome(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Parent == null ? BackColor : Parent.BackColor);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var bounds = new Rectangle(1, 1, ClientSize.Width - 3, ClientSize.Height - 3);
+            using (var path = Theme.RoundedRect(bounds, Theme.DpiScale(this, 7)))
+            using (var fill = new SolidBrush(hovered ? FlatAppearance.MouseOverBackColor : BackColor))
+                e.Graphics.FillPath(fill, path);
+        }
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(hovered ? FlatAppearance.MouseOverBackColor : BackColor);
+            PaintChrome(e);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             if (Focused) ControlPaint.DrawFocusRectangle(e.Graphics, ClientRectangle, ForeColor, BackColor);
             var scale = Math.Min(Width, Height) / 36f;
@@ -539,6 +815,13 @@ namespace YTranslate
                         e.Graphics.DrawLine(pen, -6, -6, 6, 6);
                         e.Graphics.DrawLine(pen, -6, 6, 6, -6);
                         break;
+                    case IconKind.Swap:
+                        e.Graphics.DrawLine(pen, -9, -3, 8, -3);
+                        e.Graphics.DrawLines(pen, new[] { new Point(4, -7), new Point(8, -3), new Point(4, 1) });
+                        e.Graphics.DrawLine(pen, 9, 3, -8, 3);
+                        e.Graphics.DrawLines(pen, new[] { new Point(-4, -1), new Point(-8, 3), new Point(-4, 7) });
+                        break;
+
                 }
             }
         }
