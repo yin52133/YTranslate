@@ -39,6 +39,7 @@ namespace YTranslate
         private readonly Button copy = Theme.Button("复制", false);
         private readonly Button capture = Theme.Button("截图翻译", false);
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
+        private readonly NotifyIcon tray;
         private Settings settings;
         private int hotkeyId = 1;
         private bool selecting;
@@ -54,19 +55,19 @@ namespace YTranslate
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(860, 510);
             MinimumSize = new Size(650, 390);
-            BackColor = Color.White;
+            BackColor = Theme.Canvas;
             if (minimized) WindowState = FormWindowState.Minimized;
             try { settings = Settings.Load(); }
             catch (Exception) { settings = new Settings(); status.Text = "设置无法读取，请重新填写。"; }
 
-            const int inset = 26;
+            const int inset = 24;
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
-                Padding = new Padding(0, 0, 0, 20), Margin = Padding.Empty };
+                Margin = Padding.Empty };
             root.SuspendLayout();
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 59));
             Controls.Add(root);
 
             var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
@@ -92,10 +93,10 @@ namespace YTranslate
             root.Controls.Add(header, 0, 0);
 
             var editors = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
-                Margin = new Padding(inset, 8, inset, 0) };
+                Margin = new Padding(inset, 16, inset, 0) };
             editors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             editors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            output.BackColor = Theme.Pale;
+            output.BackColor = Theme.Result;
             editors.Controls.Add(EditorPanel("原文", input, source, new Padding(0, 0, 9, 0)), 0, 0);
             editors.Controls.Add(EditorPanel("译文", output, target, new Padding(9, 0, 0, 0)), 1, 0);
             root.Controls.Add(editors, 0, 1);
@@ -107,7 +108,12 @@ namespace YTranslate
             root.Controls.Add(status, 0, 2);
 
             var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
-                Margin = new Padding(inset, 0, inset, 0) };
+                Margin = Padding.Empty, Padding = new Padding(inset, 11, inset, 0), BackColor = Color.White };
+            footer.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (var pen = new Pen(Theme.Line))
+                    e.Graphics.DrawLine(pen, 0, 0, footer.ClientSize.Width, 0);
+            };
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -116,6 +122,7 @@ namespace YTranslate
             buttons.Controls.Add(copy);
             copy.Enabled = false;
             capture.Width = 112;
+            capture.BackColor = Theme.Pale;
             capture.Margin = Padding.Empty;
             footer.Controls.Add(buttons, 0, 0);
             footer.Controls.Add(capture, 2, 0);
@@ -131,7 +138,26 @@ namespace YTranslate
             tips.SetToolTip(git, "打开 Git 仓库");
             tips.SetToolTip(copy, "复制译文");
             tips.SetToolTip(capture, "拖动框选；截图在本机识字，仅将选区文字发送给模型");
-            Disposed += delegate { tips.Dispose(); if (appIcon != null) appIcon.Dispose(); lifetime.Dispose(); };
+            var trayMenu = new ContextMenuStrip();
+            trayMenu.Items.Add("截图翻译", null, async delegate { await Screenshot(); });
+            trayMenu.Items.Add("退出程序", null, delegate { Application.Exit(); });
+            tray = new NotifyIcon { Icon = appIcon ?? SystemIcons.Application, Text = "YTranslate",
+                ContextMenuStrip = trayMenu, Visible = true };
+            tray.MouseDoubleClick += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Left || selecting || configuring) return;
+                Show();
+                WindowState = FormWindowState.Normal;
+                Activate();
+            };
+            Disposed += delegate
+            {
+                tray.Dispose();
+                trayMenu.Dispose();
+                tips.Dispose();
+                if (appIcon != null) appIcon.Dispose();
+                lifetime.Dispose();
+            };
             ActiveControl = input;
             root.ResumeLayout(false);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -141,11 +167,13 @@ namespace YTranslate
 
         private static Control EditorPanel(string title, RichTextBox editor, ComboBox language, Padding margin)
         {
-            var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = margin };
-            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 1));
             panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
-                Margin = new Padding(0, 0, 0, 4) };
+                Margin = Padding.Empty, Padding = new Padding(14, 0, 12, 0),
+                BackColor = editor.ReadOnly ? Theme.Pale : Theme.Canvas };
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             var label = Theme.Label(title, Theme.Ink);
@@ -154,12 +182,16 @@ namespace YTranslate
             label.Margin = Padding.Empty;
             language.Anchor = AnchorStyles.Right;
             language.Margin = Padding.Empty;
-            language.Width = 116;
+            language.Width = 124;
             header.Controls.Add(label, 0, 0);
             header.Controls.Add(language, 1, 0);
             panel.Controls.Add(header, 0, 0);
-            panel.Controls.Add(new EditorBorder(editor), 0, 1);
-            return panel;
+            panel.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Theme.Line, Margin = Padding.Empty }, 0, 1);
+            var writingArea = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(14, 12, 14, 12),
+                BackColor = editor.BackColor };
+            writingArea.Controls.Add(editor);
+            panel.Controls.Add(writingArea, 0, 2);
+            return new EditorBorder(panel) { Padding = new Padding(1), Margin = margin, BackColor = editor.BackColor };
         }
 
         private async Task Translate()
@@ -186,6 +218,8 @@ namespace YTranslate
         {
             if (!string.IsNullOrWhiteSpace(settings.ApiKey)) return true;
             status.Text = "未设置 API Key；请点击右上角齿轮。";
+            if (!Visible || WindowState == FormWindowState.Minimized)
+                tray.ShowBalloonTip(3000, "YTranslate", status.Text, ToolTipIcon.Warning);
             return false;
         }
 
@@ -193,7 +227,8 @@ namespace YTranslate
         {
             if (selecting || configuring || !HasKey()) return;
             selecting = true;
-            Hide();
+            var restoreMainWindow = Visible;
+            if (restoreMainWindow) Hide();
             try
             {
                 var desktop = SystemInformation.VirtualScreen;
@@ -204,8 +239,12 @@ namespace YTranslate
                     overlay.ShowDialog();
                 }
             }
-            catch (Exception) { status.Text = "无法获取屏幕截图。"; }
-            finally { Show(); selecting = false; }
+            catch (Exception) { if (!IsDisposed) status.Text = "无法获取屏幕截图。"; }
+            finally
+            {
+                selecting = false;
+                if (restoreMainWindow && !IsDisposed) Show();
+            }
         }
 
         private void OpenSettings()
@@ -274,7 +313,7 @@ namespace YTranslate
             if (!e.Cancel && e.CloseReason == CloseReason.UserClosing && settings.MinimizeOnClose)
             {
                 e.Cancel = true;
-                WindowState = FormWindowState.Minimized;
+                Hide();
             }
         }
 
@@ -347,14 +386,17 @@ namespace YTranslate
     {
         public static readonly Color Green = Color.FromArgb(35, 75, 64);
         public static readonly Color GreenHover = Color.FromArgb(46, 92, 78);
+        public static readonly Color Canvas = Color.FromArgb(245, 247, 246);
+        public static readonly Color Result = Color.FromArgb(247, 251, 248);
         public static readonly Color Pale = Color.FromArgb(239, 244, 241);
-        public static readonly Color Line = Color.FromArgb(213, 223, 218);
+        public static readonly Color Line = Color.FromArgb(193, 208, 200);
         public static readonly Color EditorLine = Color.FromArgb(120, 142, 130);
         public static readonly Color Ink = Color.FromArgb(26, 36, 32);
         public static readonly Color Muted = Color.FromArgb(90, 105, 99);
         public static readonly Font Body = new Font("Microsoft YaHei UI", 9);
-        public static readonly Font Heading = new Font("Microsoft YaHei UI", 9, FontStyle.Bold);
-        public static readonly Font Title = new Font("Segoe UI Semibold", 17);
+        public static readonly Font Heading = new Font("Microsoft YaHei UI", 10, FontStyle.Bold);
+        public static readonly Font EditorText = new Font("Microsoft YaHei UI", 11);
+        public static readonly Font Title = new Font("Segoe UI Semibold", 16);
 
         public static Button Button(string text, bool primary)
         {
@@ -380,14 +422,14 @@ namespace YTranslate
         public static RichTextBox Editor(string name, bool readOnly)
         {
             return new PlainEditor { AccessibleName = name, ReadOnly = readOnly, DetectUrls = false,
-                Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Color.White, ForeColor = Ink,
+                Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Color.White, ForeColor = Ink, Font = EditorText,
                 BorderStyle = BorderStyle.None, ScrollBars = RichTextBoxScrollBars.Vertical, MaxLength = 30000 };
         }
 
         public static ComboBox Picker(string name, string[] choices, int selected)
         {
             var box = new ComboBox { AccessibleName = name, DropDownStyle = ComboBoxStyle.DropDownList, ForeColor = Ink,
-                FlatStyle = FlatStyle.Flat, IntegralHeight = false, MaxDropDownItems = 12 };
+                BackColor = Color.White, IntegralHeight = false, MaxDropDownItems = 12 };
             box.Items.AddRange(choices);
             box.SelectedIndex = selected;
             return box;

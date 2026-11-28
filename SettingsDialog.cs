@@ -46,7 +46,7 @@ namespace YTranslate
             startup.Checked = launches;
             thinking = Theme.Picker("思考级别", new[] { "关闭（更快）", "低", "高", "最高" }, Math.Max(0, Array.IndexOf(Efforts, current.Thinking)));
             polish = Theme.Picker("润色程度", new[] { "忠实直译", "自然（默认）", "深度润色" }, Math.Max(0, Math.Min(2, current.Polish)));
-            closeAction = Theme.Picker("点 × 时", new[] { "最小化到任务栏", "退出程序" }, current.MinimizeOnClose ? 0 : 1);
+            closeAction = Theme.Picker("点 × 时", new[] { "收起到系统托盘", "退出程序" }, current.MinimizeOnClose ? 0 : 1);
 
             var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3,
                 Padding = new Padding(22, 16, 22, 14) };
