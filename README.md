@@ -2,6 +2,24 @@
 
 轻量 Windows 桌面翻译器。支持 DeepSeek 和兼容 OpenAI Chat Completions 的服务；可翻译输入文本或屏幕选区。
 
+## 截图
+
+| 输入与文档翻译 | 截图翻译遮罩 |
+| --- | --- |
+| ![文本翻译](docs/screenshot-text.png) | ![截图翻译](docs/screenshot-veil.png) |
+| ![文档翻译](docs/screenshot-docs.png) | |
+
+## 目录结构
+
+```
+Build.ps1            编译脚本(调用系统 csc)
+src/                 全部 C# 源码
+assets/              应用图标(ico + svg 原稿)
+docs/                设计文档与界面截图
+build/               编译输出(gitignore,不入库)
+LICENSE  README.md   许可证与说明
+```
+
 ## 下载
 
 不想编译：到 [Releases](https://github.com/yin52133/YTranslate/releases) 下载 `YTranslate.exe`,Windows 10/11 x64 免安装,双击即用。
@@ -33,10 +51,10 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1
 ```
 
-生成 `YTranslate.exe`；加 `-Run` 可直接启动。旧程序正在运行时，可以用 `-OutputPath build/YTranslate.exe` 另存新版本。模型请求内核不引用 Windows 桌面 API，但目前只有 Windows 应用可构建。
+生成 `build/YTranslate.exe`（输出目录已被 gitignore,不入库）；加 `-Run` 可直接启动。模型请求内核不引用 Windows 桌面 API，但目前只有 Windows 应用可构建。
 
 ## 隐私
 
 API Key 由 Windows 当前用户的 DPAPI 加密，保存于 `%LOCALAPPDATA%\YTranslate\settings.json`；不进入源码或构建产物。不要把设置文件提交到仓库。截图不保存、不上传；只有识别出的选区文字会发往已配置的模型服务。
 
-[设计文档](DESIGN.md) · [MIT License](LICENSE)
+[设计文档](docs/DESIGN.md) · [MIT License](LICENSE)
